@@ -1,0 +1,60 @@
+# Track A: Controlled Core-ML Benchmark (CIFAR-100-LT rho=100 + Aleatoric Probe)
+# Tuned for Google Colab AI Pro (L4 24GB / A100 40GB) with bf16 mixed precision.
+
+seed: 42
+dataset:
+  name: cifar100_lt
+  data_root: ./data_cache/cifar100
+  imbalance_ratio: 100.0
+  # Fraction of clean CIFAR-100 test set reserved for Cal/Gate-Val vs Test
+  cal_fraction: 0.40
+  # Aleatoric probe: inject corrupted images (defocus blur + Gaussian noise, severity 5)
+  # If official CIFAR-100-C .npy files exist at cifar100_c_dir, uses them;
+  # otherwise generates deterministic severity-5 blur + noise on the fly.
+  cifar100_c_dir: ./data_cache/CIFAR-100-C
+  aleatoric_probe_count: 2000
+  image_size: 224
+  num_workers: 4
+
+model:
+  backbone: vit_small_patch16_224     # Options: vit_small_patch16_224, vit_tiny_patch16_224, convnext_tiny
+  pretrained: true
+  num_classes: 100
+  # 1-indexed block/stage indices where exits are attached (final element must be full depth)
+  exit_depths: [3, 6, 9, 12]          # Use [1, 2, 3, 4] for convnext_tiny
+  # Regime A ("frozen"): fine-tune full trunk first, freeze trunk, then train intermediate exits
+  # Regime B ("joint"): train trunk + all exits jointly with depth-weighted loss
+  # Static baseline ("static"): train full model only (for vit_tiny static compute floor)
+  regime: frozen
+  dropout: 0.0
+
+training:
+  # Logit Adjustment (Menon et al., ICLR 2021) keeps full-depth tail recall strong
+  loss_type: logit_adjusted           # Options: logit_adjusted, ce
+  logit_adjust_tau: 1.0
+  epochs_trunk: 15
+  epochs_exits: 10
+  batch_size: 128                     # Fits comfortably on Colab L4 (24GB) & A100 (40GB); use 64 on T4
+  lr_trunk: 3.0e-4
+  lr_exits: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 2
+  grad_clip_norm: 1.0
+  amp_dtype: auto                     # auto -> bf16 on A100/L4, fp16 on T4
+
+voc_gate:
+  hidden_dim: 128
+  dropout: 0.1
+  epochs: 40
+  batch_size: 256
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  tail_weight: 8.0                    # Asymmetric up-weighting when f_L predicts a tail class
+  use_hidden_features: true           # Set false for ablation: [p_l, H(p_l)] only
+
+routing:
+  conformal_alphas: [0.01, 0.02, 0.05]
+  num_thresholds: 101
+  bootstrap_samples: 500
+
+output_dir: ./outputs/cifar100_lt

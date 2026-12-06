@@ -1,0 +1,56 @@
+# Track B: Real-World Extreme-Imbalance Streaming Stress Test (Kvasir-Capsule)
+# Strict video-disjoint Train / Cal / Test splits from official metadata.csv.
+
+seed: 42
+dataset:
+  name: kvasir_capsule
+  # Point to extracted Kvasir-Capsule folder containing metadata.csv and labelled_images/
+  data_root: ./data_cache/kvasir_capsule
+  metadata_csv: ./data_cache/kvasir_capsule/metadata.csv
+  # Task formulation:
+  #   "binary_triage": Normal clean mucosa (0) vs Any-Pathology (1);
+  #                    Reduced mucosal view is tagged as explicit aleatoric probe (excluded from train loss or evaluated separately)
+  #   "multiclass": All classes represented across Train & Test video folds
+  task_mode: binary_triage
+  train_video_fraction: 0.60
+  cal_video_fraction: 0.20            # Remaining ~0.20 videos form strictly disjoint Test split
+  image_size: 224
+  num_workers: 4
+
+model:
+  backbone: vit_small_patch16_224     # Options: vit_small_patch16_224, vit_tiny_patch16_224, convnext_tiny
+  pretrained: true
+  num_classes: 2                      # Auto-overridden in multiclass mode from metadata.csv
+  exit_depths: [3, 6, 9, 12]
+  regime: frozen
+  dropout: 0.0
+
+training:
+  loss_type: logit_adjusted
+  logit_adjust_tau: 1.0
+  epochs_trunk: 10
+  epochs_exits: 8
+  batch_size: 128
+  lr_trunk: 1.0e-4
+  lr_exits: 1.0e-3
+  weight_decay: 0.05
+  warmup_epochs: 1
+  grad_clip_norm: 1.0
+  amp_dtype: auto
+
+voc_gate:
+  hidden_dim: 128
+  dropout: 0.1
+  epochs: 40
+  batch_size: 256
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  tail_weight: 10.0                   # Heavy asymmetry on missed pathology escalations
+  use_hidden_features: true
+
+routing:
+  conformal_alphas: [0.01, 0.02, 0.05]
+  num_thresholds: 101
+  bootstrap_samples: 500              # Video/cluster-level bootstrap recommended for streams
+
+output_dir: ./outputs/kvasir_capsule
