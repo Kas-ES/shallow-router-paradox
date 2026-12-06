@@ -60,8 +60,27 @@ def _read_kvasir_metadata(csv_path: Path) -> pd.DataFrame:
     return df
 
 
-def _resolve_image_path(data_root: Path, filename: str, finding_class: str) -> Path:
-    """Locate image file across standard Kvasir-Capsule directory layouts."""
+def _build_image_index(data_root: Path) -> Dict[str, Path]:
+    """Recursively index all image files under data_root by basename.
+
+    Handles any subfolder structure produced by extracting OSF Kvasir-Capsule `.tar.gz` archives
+    (e.g., flat images/, labelled_images/<class>/, or lowercase_underscore class folders).
+    """
+    exts = {".jpg", ".jpeg", ".png"}
+    index: Dict[str, Path] = {}
+    if data_root.exists():
+        for p in data_root.rglob("*"):
+            if p.is_file() and p.suffix.lower() in exts:
+                index[p.name] = p
+    return index
+
+
+def _resolve_image_path(
+    data_root: Path, filename: str, finding_class: str, image_index: Dict[str, Path] | None = None
+) -> Path:
+    """Locate image file across any extracted Kvasir-Capsule directory layout."""
+    if image_index is not None and filename in image_index:
+        return image_index[filename]
     candidates = [
         data_root / "labelled_images" / "images" / filename,
         data_root / "labelled_images" / finding_class / filename,
@@ -223,16 +242,29 @@ def build_kvasir_capsule_dataloaders(
     else:
         raise ValueError(f"Unknown task_mode: {task_mode}")
 
+    image_index = _build_image_index(data_root)
+    print(f"[Kvasir-Capsule] Indexed {len(image_index)} extracted images under {data_root}")
+
     def build_records(vid_list: List[str], is_train: bool) -> List[Tuple[Path, int, int, int]]:
         sub = df[df["video_id"].isin(vid_list)]
         recs: List[Tuple[Path, int, int, int]] = []
+        missing: List[str] = []
         for row in sub.itertuples(index=False):
             mapped = map_row(str(row.finding_class), is_train=is_train)
             if mapped is None:
                 continue
             label, subgroup = mapped
-            img_path = _resolve_image_path(data_root, str(row.filename), str(row.finding_class))
+            fname = str(row.filename)
+            img_path = _resolve_image_path(data_root, fname, str(row.finding_class), image_index)
+            if not img_path.exists():
+                missing.append(fname)
+                continue
             recs.append((img_path, label, subgroup, vid_to_int[str(row.video_id)]))
+        if missing:
+            raise FileNotFoundError(
+                f"{len(missing)} images listed in metadata.csv were not found under {data_root} "
+                f"(first 5: {missing[:5]}). Make sure all Kvasir-Capsule .tar.gz archives are extracted!"
+            )
         return recs
 
     train_recs = build_records(train_vids, is_train=True)

@@ -143,6 +143,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train multi-exit or static baseline backbone.")
     parser.add_argument("--config", type=str, required=True, help="Path to YAML config.")
     parser.add_argument("--output-dir", type=str, default=None, help="Override output directory (e.g. Drive path).")
+    parser.add_argument("--data-root", type=str, default=None, help="Override dataset.data_root.")
+    parser.add_argument("--metadata-csv", type=str, default=None, help="Override dataset.metadata_csv.")
     parser.add_argument("--backbone", type=str, default=None, help="Override backbone name.")
     parser.add_argument("--regime", type=str, default=None, choices=["frozen", "joint", "static"])
     parser.add_argument("--loss-type", type=str, default=None, choices=["logit_adjusted", "ce"])
@@ -155,6 +157,8 @@ def main() -> None:
 
     overrides = {
         "output_dir": args.output_dir,
+        "dataset.data_root": args.data_root,
+        "dataset.metadata_csv": args.metadata_csv,
         "model.backbone": args.backbone,
         "model.regime": args.regime,
         "training.loss_type": args.loss_type,
