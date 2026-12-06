@@ -21,13 +21,26 @@ from torchvision import transforms
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
-ALEATORIC_CLASS_NAME = "Reduced mucosal view"
-NON_PATHOLOGY_CLASSES = {
-    "Normal clean mucosa",
-    "Pylorus",
-    "Ileocecal valve",
-    "Ampulla of Vater",
+def _norm_class(name: str) -> str:
+    return " ".join(str(name).strip().lower().replace("_", " ").replace("-", " ").split())
+
+
+def _is_aleatoric(name: str) -> bool:
+    norm = _norm_class(name)
+    return ("reduced" in norm and "view" in norm) or norm == "reduced mucosal view"
+
+
+_NON_PATHOLOGY_NORM = {
+    "normal clean mucosa",
+    "pylorus",
+    "ileocecal valve",
+    "ileo cecal valve",
+    "ampulla of vater",
 }
+
+
+def _is_non_pathology(name: str) -> bool:
+    return _norm_class(name) in _NON_PATHOLOGY_NORM
 
 
 def _read_kvasir_metadata(csv_path: Path) -> pd.DataFrame:
@@ -106,11 +119,11 @@ def split_videos_stratified(
     for vid, grp in df.groupby("video_id"):
         classes = set(grp["finding_class"].unique())
         has_pathology = any(
-            (c not in NON_PATHOLOGY_CLASSES and c != ALEATORIC_CLASS_NAME) for c in classes
+            (not _is_non_pathology(c) and not _is_aleatoric(c)) for c in classes
         )
         n_path = int(
             grp["finding_class"].apply(
-                lambda c: c not in NON_PATHOLOGY_CLASSES and c != ALEATORIC_CLASS_NAME
+                lambda c: (not _is_non_pathology(c)) and (not _is_aleatoric(c))
             ).sum()
         )
         video_stats.append((str(vid), has_pathology, n_path, len(grp)))
@@ -189,6 +202,10 @@ def build_kvasir_capsule_dataloaders(
 
     df = _read_kvasir_metadata(csv_path)
     df["video_id"] = df["video_id"].astype(str)
+    print("[Kvasir-Capsule] metadata.csv finding_class counts:")
+    for cls_name, cnt in df["finding_class"].value_counts().items():
+        tag = "ALEATORIC" if _is_aleatoric(cls_name) else ("NON-PATH" if _is_non_pathology(cls_name) else "PATHOLOGY")
+        print(f"  {cls_name:<28s}: {cnt:6d}  [{tag}]")
 
     train_vids, cal_vids, test_vids = split_videos_stratified(
         df,
@@ -206,15 +223,15 @@ def build_kvasir_capsule_dataloaders(
         medium_classes: List[int] = []
 
         def map_row(finding: str, is_train: bool):
-            if finding == ALEATORIC_CLASS_NAME:
+            if _is_aleatoric(finding):
                 # Excluded from training loss; retained in Cal/Test with label=-1 & subgroup=3 (Aleatoric Probe)
                 return None if is_train else (-1, 3)
-            if finding in NON_PATHOLOGY_CLASSES:
+            if _is_non_pathology(finding):
                 return (0, 0)  # Head: normal / anatomical landmark
             return (1, 2)      # Tail: clinical pathology
 
     elif task_mode == "multiclass":
-        non_aleatoric = df[df["finding_class"] != ALEATORIC_CLASS_NAME]
+        non_aleatoric = df[~df["finding_class"].apply(_is_aleatoric)]
         tr_classes = set(non_aleatoric[non_aleatoric["video_id"].isin(train_vids)]["finding_class"])
         te_classes = set(non_aleatoric[non_aleatoric["video_id"].isin(test_vids)]["finding_class"])
         valid_classes = sorted(tr_classes & te_classes)
@@ -232,7 +249,7 @@ def build_kvasir_capsule_dataloaders(
         tail_classes = [cls_to_id[c] for c in valid_classes if tr_counts_series.get(c, 0) / total_tr < 0.03]
 
         def map_row(finding: str, is_train: bool):
-            if finding == ALEATORIC_CLASS_NAME:
+            if _is_aleatoric(finding):
                 return None if is_train else (-1, 3)
             if finding not in cls_to_id:
                 return None

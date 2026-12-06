@@ -163,11 +163,16 @@ def sweep_router_curve(
     rel_compute_map: Dict[int, float],
     thresholds: Optional[np.ndarray] = None,
 ) -> List[Dict[str, float]]:
-    """Evaluate a routing method across a full threshold sweep."""
+    """Evaluate a routing method across a dense uniform + score-quantile threshold sweep."""
     if thresholds is None:
         thresholds = np.linspace(0.0, 1.0001, 101)
+    # Add empirical score quantiles so sharp/concentrated gates (e.g. near 0.95-1.0) resolve smoothly
+    all_scores = np.concatenate([scores_by_depth[int(d)].ravel() for d in exit_depths[:-1]])
+    q_grid = np.quantile(all_scores, np.linspace(0.0, 1.0, 81))
+    merged = np.unique(np.concatenate([thresholds, q_grid, [0.0, 1.0001]]))
+
     rows: List[Dict[str, float]] = []
-    for tau in thresholds:
+    for tau in merged:
         depths, preds, probs = route_samples(scores_by_depth, logits_by_depth, exit_depths, float(tau))
         m = evaluate_routed_predictions(
             depths, preds, probs, logits_by_depth, labels, subgroups, exit_depths, rel_compute_map

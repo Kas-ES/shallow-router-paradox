@@ -23,15 +23,15 @@ model:
   num_classes: 2                      # Auto-overridden in multiclass mode from metadata.csv
   exit_depths: [3, 6, 9, 12]
   regime: frozen
-  dropout: 0.0
+  dropout: 0.1
 
 training:
   loss_type: logit_adjusted
   logit_adjust_tau: 1.0
-  epochs_trunk: 10
+  epochs_trunk: 6
   epochs_exits: 8
   batch_size: 128
-  lr_trunk: 1.0e-4
+  lr_trunk: 3.0e-5
   lr_exits: 1.0e-3
   weight_decay: 0.05
   warmup_epochs: 1
@@ -39,13 +39,13 @@ training:
   amp_dtype: auto
 
 voc_gate:
-  hidden_dim: 128
-  dropout: 0.1
-  epochs: 40
+  hidden_dim: 64
+  dropout: 0.35
+  epochs: 15
   batch_size: 256
-  lr: 1.0e-3
-  weight_decay: 1.0e-4
-  tail_weight: 10.0                   # Heavy asymmetry on missed pathology escalations
+  lr: 5.0e-4
+  weight_decay: 1.0e-2
+  tail_weight: 5.0                    # Moderate asymmetry to avoid overfitting on ~11 calibration videos
   use_hidden_features: true
 
 routing:

@@ -11,13 +11,19 @@ venv/
 data_cache/
 outputs/
 checkpoints/
+labelled_images
+labelled_images/
+kvasir_capsule/
 *.pt
 *.pth
 *.ckpt
 *.npy
 *.npz
 *.tar
+*.tar.gz
+*.tgz
 *.zip
+metadata.csv
 
 # Notebooks & OS
 .ipynb_checkpoints/
