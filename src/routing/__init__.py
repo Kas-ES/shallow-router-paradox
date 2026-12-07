@@ -1,10 +1,11 @@
-"""Routing scorers, Marginal Conformal Risk Control, and tail-collapse diagnostic metrics."""
+"""Routing scorers, clean-only Marginal CRC, and tail-collapse diagnostic metrics."""
 
 from .conformal import CRCResult, calibrate_marginal_crc
 from .metrics import (
     bootstrap_metric_ci,
     compute_ece,
     compute_four_outcome_audit,
+    compute_lt_prevalence_weights,
     evaluate_routed_predictions,
     sweep_router_curve,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "bootstrap_metric_ci",
     "compute_ece",
     "compute_four_outcome_audit",
+    "compute_lt_prevalence_weights",
     "evaluate_routed_predictions",
     "sweep_router_curve",
     "compute_entropy_scores",

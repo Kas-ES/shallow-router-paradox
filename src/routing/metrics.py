@@ -1,12 +1,12 @@
-"""Diagnostic metrics for the Shallow-Router Paradox: PTKR, ACWR, RTER, ECE, and 4-outcome audit."""
+"""Diagnostic metrics: PTKR, ACWR, RTER, Stratified ECE, LT prevalence weighting, & 4-outcome audit."""
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .scorers import route_samples, softmax_np
+from .scorers import route_samples
 
 SUBGROUP_HEAD = 0
 SUBGROUP_MEDIUM = 1
@@ -14,28 +14,85 @@ SUBGROUP_TAIL = 2
 SUBGROUP_ALEATORIC = 3
 
 
-def compute_ece(probs: np.ndarray, labels: np.ndarray, n_bins: int = 15) -> float:
-    """Standard L1 Expected Calibration Error over labeled samples (labels >= 0)."""
+def compute_lt_prevalence_weights(
+    labels: np.ndarray,
+    subgroups: np.ndarray,
+    class_counts: Sequence[int],
+    aleatoric_weight_ratio: float = 0.15,
+) -> np.ndarray:
+    """Compute sample weights matching realistic long-tail test prevalence (proportional to train priors).
+
+    On CIFAR-100-LT (rho=100), balanced test puts 30% mass on Tail classes; re-weighting by train
+    priors puts ~75% mass on Head, ~21% on Medium, and ~3.4% on Tail — matching true rare-event streams.
+    Clean sample weights sum to 1.0; aleatoric probes receive total mass `aleatoric_weight_ratio`.
+    """
+    counts = np.asarray(class_counts, dtype=np.float64)
+    priors = counts / max(float(counts.sum()), 1.0)
+    weights = np.zeros(len(labels), dtype=np.float64)
+
+    clean_mask = (labels >= 0) & (subgroups != SUBGROUP_ALEATORIC)
+    for c in range(len(counts)):
+        c_mask = clean_mask & (labels == c)
+        cnt_c = int(np.sum(c_mask))
+        if cnt_c > 0:
+            weights[c_mask] = priors[c] / float(cnt_c)
+
+    # Normalize clean weights to sum to 1.0
+    clean_sum = float(np.sum(weights[clean_mask]))
+    if clean_sum > 0:
+        weights[clean_mask] /= clean_sum
+
+    aleat_mask = subgroups == SUBGROUP_ALEATORIC
+    n_aleat = int(np.sum(aleat_mask))
+    if n_aleat > 0:
+        weights[aleat_mask] = aleatoric_weight_ratio / float(n_aleat)
+    return weights
+
+
+def _wmean(values: np.ndarray, mask: np.ndarray, weights: Optional[np.ndarray]) -> float:
+    if not np.any(mask):
+        return float("nan")
+    if weights is None:
+        return float(np.mean(values[mask]))
+    w = weights[mask]
+    w_sum = float(np.sum(w))
+    if w_sum <= 0:
+        return float("nan")
+    return float(np.sum(values[mask] * w) / w_sum)
+
+
+def compute_ece(
+    probs: np.ndarray,
+    labels: np.ndarray,
+    n_bins: int = 15,
+    weights: Optional[np.ndarray] = None,
+) -> float:
+    """Standard (or prevalence-weighted) L1 Expected Calibration Error over labeled samples."""
     valid = labels >= 0
     if not np.any(valid):
         return float("nan")
     p = probs[valid]
     y = labels[valid]
+    w = np.ones(len(y), dtype=np.float64) if weights is None else weights[valid].astype(np.float64)
+    w_sum = float(np.sum(w))
+    if w_sum <= 0:
+        return float("nan")
+    w = w / w_sum
+
     conf = np.max(p, axis=-1)
     preds = np.argmax(p, axis=-1)
     correct = (preds == y).astype(np.float64)
 
     bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
     ece = 0.0
-    n = len(y)
     for b in range(n_bins):
         lo, hi = bin_edges[b], bin_edges[b + 1]
         in_bin = (conf > lo) & (conf <= hi) if b > 0 else (conf >= lo) & (conf <= hi)
-        cnt = int(np.sum(in_bin))
-        if cnt > 0:
-            acc_b = float(np.mean(correct[in_bin]))
-            conf_b = float(np.mean(conf[in_bin]))
-            ece += (cnt / n) * abs(acc_b - conf_b)
+        wb = float(np.sum(w[in_bin]))
+        if wb > 0:
+            acc_b = float(np.sum(correct[in_bin] * w[in_bin]) / wb)
+            conf_b = float(np.sum(conf[in_bin] * w[in_bin]) / wb)
+            ece += wb * abs(acc_b - conf_b)
     return float(ece)
 
 
@@ -48,8 +105,9 @@ def evaluate_routed_predictions(
     subgroups: np.ndarray,
     exit_depths: Sequence[int],
     rel_compute_map: Dict[int, float],
+    sample_weights: Optional[np.ndarray] = None,
 ) -> Dict[str, float]:
-    """Compute full diagnostic metric suite for one threshold operating point."""
+    """Compute full diagnostic metric suite (supports both balanced and LT-prevalence-weighted eval)."""
     shallow_depth = int(exit_depths[0])
     final_depth = int(exit_depths[-1])
 
@@ -57,76 +115,48 @@ def evaluate_routed_predictions(
     full_preds = np.argmax(logits_by_depth[final_depth], axis=-1)
 
     rel_compute = np.array([rel_compute_map[int(d)] for d in chosen_depths], dtype=np.float64)
-    avg_compute = float(np.mean(rel_compute))
+    all_mask = np.ones(len(labels), dtype=bool)
+    avg_compute = _wmean(rel_compute, all_mask, sample_weights)
 
-    # Clean labeled evaluation subset (excludes unlabeled aleatoric frames where label == -1)
     clean_mask = (labels >= 0) & (subgroups != SUBGROUP_ALEATORIC)
     head_mask = (labels >= 0) & (subgroups == SUBGROUP_HEAD)
     med_mask = (labels >= 0) & (subgroups == SUBGROUP_MEDIUM)
     tail_mask = (labels >= 0) & (subgroups == SUBGROUP_TAIL)
     aleatoric_mask = subgroups == SUBGROUP_ALEATORIC
 
-    def safe_acc(mask: np.ndarray, preds: np.ndarray) -> float:
-        return float(np.mean(preds[mask] == labels[mask])) if np.any(mask) else float("nan")
+    is_correct = (chosen_preds == labels).astype(np.float64)
+    full_correct = (full_preds == labels).astype(np.float64)
+    disagree = (chosen_preds != full_preds).astype(np.float64)
 
-    overall_acc = safe_acc(clean_mask, chosen_preds)
-    full_overall_acc = safe_acc(clean_mask, full_preds)
-    head_recall = safe_acc(head_mask, chosen_preds)
-    medium_recall = safe_acc(med_mask, chosen_preds)
-    tail_recall = safe_acc(tail_mask, chosen_preds)
-    full_tail_recall = safe_acc(tail_mask, full_preds)
+    overall_acc = _wmean(is_correct, clean_mask, sample_weights)
+    full_overall_acc = _wmean(full_correct, clean_mask, sample_weights)
+    # Keep subgroup recalls unweighted per-class average inside each subgroup (standard macro subgroup recall)
+    head_recall = _wmean(is_correct, head_mask, None)
+    medium_recall = _wmean(is_correct, med_mask, None)
+    tail_recall = _wmean(is_correct, tail_mask, None)
+    full_tail_recall = _wmean(full_correct, tail_mask, None)
 
-    # Marginal consistency disagreement rate (matches Jazbec et al. 2024 metric)
-    marginal_disagreement = (
-        float(np.mean(chosen_preds[clean_mask] != full_preds[clean_mask]))
-        if np.any(clean_mask)
-        else float("nan")
-    )
+    marginal_disagreement = _wmean(disagree, clean_mask, sample_weights)
 
     # Metric 1: Premature Tail-Kill Rate (PTKR)
-    # Fraction of tail samples that f_L gets RIGHT, which exited early (< L) and got WRONG.
     full_right_tail = tail_mask & (full_preds == labels)
-    if np.any(full_right_tail):
-        killed_early = (chosen_depths < final_depth) & (chosen_preds != labels)
-        ptkr = float(np.mean(killed_early[full_right_tail]))
-    else:
-        ptkr = float("nan")
+    killed_early = ((chosen_depths < final_depth) & (chosen_preds != labels)).astype(np.float64)
+    ptkr = _wmean(killed_early, full_right_tail, None)
 
     # Metric 2: Recoverable Tail Escalation Recall (RTER)
-    # Among tail samples where shallowest exit was WRONG and full depth L is RIGHT,
-    # what fraction were NOT killed early (i.e. routed deep enough to recover)?
     recoverable_tail = tail_mask & (shallow_preds != labels) & (full_preds == labels)
-    if np.any(recoverable_tail):
-        rter = float(np.mean((chosen_preds == labels)[recoverable_tail]))
-        rter_full_depth = float(np.mean((chosen_depths == final_depth)[recoverable_tail]))
-    else:
-        rter = float("nan")
-        rter_full_depth = float("nan")
+    rter = _wmean(is_correct, recoverable_tail, None)
+    rter_full_depth = _wmean((chosen_depths == final_depth).astype(np.float64), recoverable_tail, None)
 
     # Metric 3: Aleatoric Compute Waste Ratio (ACWR)
-    # (a) Among labeled full-depth escalations (clean + labeled CIFAR-C), fraction where BOTH shallow & full fail
     labeled_escalated = (labels >= 0) & (chosen_depths == final_depth)
-    if np.any(labeled_escalated):
-        both_wrong = (shallow_preds != labels) & (full_preds != labels)
-        acwr_labeled = float(np.mean(both_wrong[labeled_escalated]))
-    else:
-        acwr_labeled = float("nan")
+    both_wrong = ((shallow_preds != labels) & (full_preds != labels)).astype(np.float64)
+    acwr_labeled = _wmean(both_wrong, labeled_escalated, sample_weights)
 
-    # (b) Direct escalation rate on explicit Aleatoric Probe frames (CIFAR-100-C / Reduced mucosal view)
-    if np.any(aleatoric_mask):
-        aleatoric_full_rate = float(np.mean(chosen_depths[aleatoric_mask] == final_depth))
-        aleatoric_avg_compute = float(np.mean(rel_compute[aleatoric_mask]))
-        # Check if aleatoric frames have ground-truth labels (true for CIFAR-100-C, false for Kvasir RMV)
-        aleatoric_labeled = aleatoric_mask & (labels >= 0)
-        aleatoric_full_acc = safe_acc(aleatoric_labeled, full_preds)
-    else:
-        aleatoric_full_rate = float("nan")
-        aleatoric_avg_compute = float("nan")
-        aleatoric_full_acc = float("nan")
-
-    # Mean exit depth per subgroup (for Figure 2)
-    def mean_compute(mask: np.ndarray) -> float:
-        return float(np.mean(rel_compute[mask])) if np.any(mask) else float("nan")
+    aleatoric_full_rate = _wmean((chosen_depths == final_depth).astype(np.float64), aleatoric_mask, None)
+    aleatoric_avg_compute = _wmean(rel_compute, aleatoric_mask, None)
+    aleatoric_labeled = aleatoric_mask & (labels >= 0)
+    aleatoric_full_acc = _wmean(full_correct, aleatoric_labeled, None)
 
     return {
         "avg_compute": avg_compute,
@@ -146,9 +176,13 @@ def evaluate_routed_predictions(
         "aleatoric_full_rate": aleatoric_full_rate,
         "aleatoric_avg_compute": aleatoric_avg_compute,
         "aleatoric_full_acc": aleatoric_full_acc,
-        "head_avg_compute": mean_compute(head_mask),
-        "tail_avg_compute": mean_compute(tail_mask),
-        "ece_clean": compute_ece(chosen_probs[clean_mask], labels[clean_mask]),
+        "head_avg_compute": _wmean(rel_compute, head_mask, None),
+        "tail_avg_compute": _wmean(rel_compute, tail_mask, None),
+        "ece_clean": compute_ece(
+            chosen_probs[clean_mask],
+            labels[clean_mask],
+            weights=None if sample_weights is None else sample_weights[clean_mask],
+        ),
         "ece_head": compute_ece(chosen_probs[head_mask], labels[head_mask]),
         "ece_tail": compute_ece(chosen_probs[tail_mask], labels[tail_mask]),
     }
@@ -162,11 +196,11 @@ def sweep_router_curve(
     exit_depths: Sequence[int],
     rel_compute_map: Dict[int, float],
     thresholds: Optional[np.ndarray] = None,
+    sample_weights: Optional[np.ndarray] = None,
 ) -> List[Dict[str, float]]:
     """Evaluate a routing method across a dense uniform + score-quantile threshold sweep."""
     if thresholds is None:
         thresholds = np.linspace(0.0, 1.0001, 101)
-    # Add empirical score quantiles so sharp/concentrated gates (e.g. near 0.95-1.0) resolve smoothly
     all_scores = np.concatenate([scores_by_depth[int(d)].ravel() for d in exit_depths[:-1]])
     q_grid = np.quantile(all_scores, np.linspace(0.0, 1.0, 81))
     merged = np.unique(np.concatenate([thresholds, q_grid, [0.0, 1.0001]]))
@@ -175,7 +209,15 @@ def sweep_router_curve(
     for tau in merged:
         depths, preds, probs = route_samples(scores_by_depth, logits_by_depth, exit_depths, float(tau))
         m = evaluate_routed_predictions(
-            depths, preds, probs, logits_by_depth, labels, subgroups, exit_depths, rel_compute_map
+            depths,
+            preds,
+            probs,
+            logits_by_depth,
+            labels,
+            subgroups,
+            exit_depths,
+            rel_compute_map,
+            sample_weights=sample_weights,
         )
         m["threshold"] = float(tau)
         rows.append(m)
@@ -189,14 +231,7 @@ def compute_four_outcome_audit(
     subgroups: np.ndarray,
     exit_depths: Sequence[int],
 ) -> Dict[str, float]:
-    """Partition escalated compute (chosen_depth > shallowest) into 4 Figure-3 outcome buckets.
-
-    Buckets:
-      1. `tail_recovered`:       Tail sample where shallow was wrong, full was right
-      2. `head_med_recovered`:   Head/Medium sample where shallow was wrong, full was right
-      3. `aleatoric_both_wrong`: Explicit aleatoric probe OR labeled sample where BOTH shallow & full fail
-      4. `redundant_or_overthink`: Sample where shallow was already right (redundant or overthinking)
-    """
+    """Partition escalated compute (chosen_depth > shallowest) into 4 Figure-3 outcome buckets."""
     shallow_depth = int(exit_depths[0])
     final_depth = int(exit_depths[-1])
     shallow_preds = np.argmax(logits_by_depth[shallow_depth], axis=-1)
@@ -242,13 +277,9 @@ def bootstrap_metric_ci(
     seed: int = 42,
     alpha: float = 0.05,
 ) -> Tuple[float, float, float]:
-    """Cluster/video-level (or sample-level if group_ids unique) bootstrap 95% CI.
-
-    Resampling by `group_id` respects temporal autocorrelation in Kvasir-Capsule videos!
-    """
+    """Cluster/video-level (or sample-level if group_ids unique) bootstrap 95% CI."""
     rng = np.random.default_rng(seed)
     unique_groups = np.unique(group_ids)
-    # Fast index lookup per group
     group_to_indices = {int(g): np.where(group_ids == g)[0] for g in unique_groups}
     n_groups = len(unique_groups)
 

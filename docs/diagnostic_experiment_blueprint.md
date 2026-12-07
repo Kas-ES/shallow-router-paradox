@@ -4,6 +4,9 @@
 > **Goal of this 7-day sprint**
 > Produce **clean, reproducible empirical proof** of the *Shallow-Router Paradox* on a single GPU (~10–15 total GPU hours) and generate **one killer composite figure** (plus a tidy public GitHub repository) to attach alongside [phd_research_pitch.md](./phd_research_pitch.md) when contacting core-ML PhD supervisors.
 
+> [!IMPORTANT]
+> **v2 Methodology Audit Upgrade (Implemented in Codebase):** Following an independent third-party audit, the codebase upgrades this initial 3-way draft to a **strict 5-way leak-free split** (`Train / Val / Cal_Fit / Cal_CRC / Test`), post-warmup balanced checkpoint selection across exits, 35-epoch frozen linear probes, clean-only $T_\ell$ and CRC filtering, **held-out unseen Test corruptions**, full 4-way VoC ablations (self-supervised disagreement vs. prob-only vs. supervised), a **2-stage model cascade baseline (`ViT-Tiny → ViT-Small`)**, and **prevalence-matched long-tail test evaluation** (`Tail ~3.4%`). See [README.md](../README.md) and [notebooks/colab_runner.ipynb](../notebooks/colab_runner.ipynb) for the exact v2 commands.
+
 ---
 
 ## 1. Falsifiable Hypotheses Under Test

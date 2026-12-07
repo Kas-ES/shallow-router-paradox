@@ -1,95 +1,51 @@
-# The Shallow-Router Paradox
+# The Shallow-Router Paradox (v2 — Leak-Free 5-Way Suite)
 
-**Diagnostic Suite for Risk-Controlled Conditional Computation Under Long-Tail Rarity & Aleatoric Ambiguity**
+**Diagnostic Suite for Risk-Controlled Asymmetric Routing, Early Exits & Model Cascades Under Long-Tail Rarity and Unseen Corruptions**
 
-This repository accompanies the PhD research pitch and 1-week single-GPU diagnostic study investigating a core architectural failure mode in input-adaptive deep learning: **when shallow early-exit routers decide which inputs deserve deep computation, they achieve strong average FLOP savings and pass marginal risk bounds while silently collapsing recall on rare, depth-recoverable tail events—and wasting deep compute on irreducible aleatoric noise.**
+This repository accompanies the PhD research pitch and pre-study investigating when input-adaptive inference (shared-trunk Early-Exit Networks vs. decoupled Two-Stage Model Cascades) fails under realistic long-tail prevalence, unseen aleatoric corruptions, and cross-patient distribution shift.
 
 ---
 
 ## Included Research Documents
 
-- **[docs/phd_research_pitch.md](./docs/phd_research_pitch.md)** — Supervisor-ready 2-page PhD research pitch framed for core ML venues (ICLR / ICML / NeurIPS).
-- **[docs/diagnostic_experiment_blueprint.md](./docs/diagnostic_experiment_blueprint.md)** — Full 7-day experimental protocol, formal metrics (`PTKR`, `ACWR`, `RTER`), and falsification decision matrix.
+- **[docs/project_explainer.md](./docs/project_explainer.md)** — Plain-language guide to the aim, intuition, leak-free methodology, and PhD trajectory (for readers outside the adaptive-inference ML niche).
+- **[docs/phd_research_pitch.md](./docs/phd_research_pitch.md)** — Focused 2-page core-ML PhD research pitch (ICLR / ICML / NeurIPS) on *Risk-Controlled Asymmetric Routing & Cascades for Non-Stationary Streams*.
+- **[docs/diagnostic_experiment_blueprint.md](./docs/diagnostic_experiment_blueprint.md)** — Experimental design, metrics (`PTKR`, `ACWR`, `RTER`), and falsification matrix.
 
 ---
 
-## Repository Structure
+## Key Methodological Safeguards (v2)
 
-```text
-shallow-router-paradox/
-├── docs/
-│   ├── phd_research_pitch.md
-│   └── diagnostic_experiment_blueprint.md
-├── configs/
-│   ├── cifar100_lt.yaml              # Track A: CIFAR-100-LT (rho=100) + Aleatoric Probe
-│   └── kvasir_capsule.yaml           # Track B: Video-disjoint Kvasir-Capsule stress test
-├── src/
-│   ├── utils.py                      # Determinism, bf16/fp16 Colab AMP, atomic Drive saves
-│   ├── data/
-│   │   ├── cifar_lt.py               # Exponential CIFAR-100-LT + CIFAR-100-C / synthetic sev-5 blur & noise
-│   │   └── kvasir_capsule.py         # Strictly video-disjoint splits + Reduced mucosal view aleatoric tag
-│   ├── models/
-│   │   ├── multi_exit_vit.py         # timm ViT-Small / ViT-Tiny exits at {3, 6, 9, 12} + Logit Adjustment
-│   │   ├── multi_exit_convnext.py    # timm ConvNeXt-Tiny exits at stages {1, 2, 3, 4}
-│   │   └── voc_gate.py               # Counterfactual Value-of-Compute (VoC) MLP gate
-│   ├── routing/
-│   │   ├── scorers.py                # MSP, Entropy, Per-Exit Temp Scaling, Oracle Counterfactual
-│   │   ├── conformal.py              # Marginal Conformal Risk Control (monotone upper-envelope solver)
-│   │   └── metrics.py                # PTKR, ACWR, RTER, Stratified ECE, 4-outcome audit, cluster bootstrap
-│   └── plotting/
-│       └── figures.py                # Generates Figures 1–3 (vector PDF + 300 DPI PNG)
-├── scripts/
-│   ├── train_backbone.py             # Train frozen-exit (Regime A), joint (Regime B), or static ViT-Tiny
-│   ├── cache_logits.py               # One-pass feature/logit caching for fast routing iterations
-│   ├── train_voc_gate.py             # Train unweighted & tail-weighted counterfactual VoC gates (<30s)
-│   └── evaluate_routing.py           # Full routing sweep, Marginal CRC, bootstrap CIs & Figures 1–3
-├── tests/
-│   └── test_routing_math.py          # Synthetic paradox invariants + CRC bound unit tests
-└── notebooks/
-    └── colab_runner.ipynb            # Turnkey Google Colab AI Pro (L4/A100) + Google Drive runner
-```
+1. **Strict 5-Way Disjoint Splits (`Train / Val / Cal_Fit / Cal_CRC / Test`):** Checkpoint selection uses `Val` only (balanced accuracy across exits after warmup); temperature scaling $T_\ell$ and VoC gates fit strictly on clean `Cal_Fit`; Marginal CRC calibrates strictly on untouched clean `Cal_CRC` (preserving split-conformal exchangeability for `MSP`, `Temp-MSP`, `VoC`, and `Cascade`).
+2. **Held-Out Unseen Corruptions:** VoC gates train strictly on clean `Cal_Fit` by default and are evaluated on completely unseen Test corruptions (`defocus_blur`, `frost`/`pixelate`, `motion_blur`/`fog`).
+3. **Two-Stage Cascade & Static Floor Baselines:** Evaluates `ViT-Tiny` (`0.27` FLOPs) and the **2-Stage Cascade (`ViT-Tiny → ViT-Small`, `0.27 → 1.27` FLOPs)** directly alongside single-trunk early exits.
+4. **Realistic Long-Tail Prevalence & Cluster Conformal Floor:** Reports both balanced and prevalence-matched long-tail (`~3.4%` Tail) metrics on `CIFAR-100-LT`, and explicitly logs the finite-patient cluster conformal resolution floor $1/(M_{\text{crc}} + 1)$ on `Kvasir-Capsule`.
 
 ---
 
 ## Google Colab AI Pro Quickstart
 
-1. Upload this entire `shallow-router-paradox/` folder to your Google Drive at `MyDrive/shallow-router-paradox` (or push to GitHub and clone inside Colab).
-2. Open **`notebooks/colab_runner.ipynb`** in Google Colab.
-3. Select **Runtime → Change runtime type → A100 GPU or L4 GPU** (automatic `bf16` mixed precision is built in).
-4. Execute cells sequentially:
-   - **Unit check:** `python -m pytest -q tests/test_routing_math.py`
-   - **Track A (Days 2–3 & Day 6):** Trains `ViT-Small` + static `ViT-Tiny` on `CIFAR-100-LT` ($\rho=100$), caches logits/features to Drive, trains the prototype Counterfactual VoC gate, and outputs **`fig1_hidden_collapse_frontier.pdf`**, **`fig2_stratified_depth_and_confidence.pdf`**, and **`fig3_four_outcome_audit.pdf`**.
-   - **Track B (Days 4–5):** Point `configs/kvasir_capsule.yaml` to the downloaded Kvasir-Capsule release (`https://osf.io/dv2ag/`)—extract to Colab's local NVMe (`/content/kvasir_capsule`) for fast reads while persisting outputs to Drive.
+1. Push/sync this repo to GitHub (or upload to `MyDrive/shallow-router-paradox`).
+2. Open **`notebooks/colab_runner.ipynb`** in Google Colab and select **A100 or L4 GPU**.
+3. Run Cells 1–2 (`python -m pytest -q tests/test_routing_math.py`), then run **Track A (Cells A1–A5)** and **Track B (Cells B1–B2)**. Outputs persist safely to Google Drive under `outputs_v2/`.
 
 ---
 
-## Core CLI Pipeline (Terminal / Colab Shell)
+## Core CLI Pipeline
 
 ```bash
-# 1. Train multi-exit ViT-Small (Regime A: Logit-Adjusted trunk -> frozen exits)
-python scripts/train_backbone.py \
-  --config configs/cifar100_lt.yaml \
-  --backbone vit_small_patch16_224 \
-  --regime frozen \
-  --loss-type logit_adjusted
+# 1. Train & cache Static ViT-Tiny (compute floor + Stage 0 for 2-Stage Cascade)
+python scripts/train_backbone.py --config configs/cifar100_lt.yaml --backbone vit_tiny_patch16_224 --regime static --loss-type logit_adjusted
+python scripts/cache_logits.py --run-dir outputs/cifar100_lt/vit_tiny_patch16_224_static_logit_adjusted_seed42
 
-# 2. Train static compute-floor baseline (ViT-Tiny)
-python scripts/train_backbone.py \
-  --config configs/cifar100_lt.yaml \
-  --backbone vit_tiny_patch16_224 \
-  --regime static \
-  --loss-type logit_adjusted
+# 2. Train converged Joint (or Frozen 35-ep) ViT-Small
+python scripts/train_backbone.py --config configs/cifar100_lt.yaml --backbone vit_small_patch16_224 --regime joint --loss-type logit_adjusted
 
-# 3. Cache Cal & Test logits/features once
-RUN_DIR=outputs/cifar100_lt/vit_small_patch16_224_frozen_logit_adjusted_seed42
+# 3. Cache Cal_Fit, Cal_CRC & Test -> Train all 4 leak-free VoC ablations -> Evaluate + 2-Stage Cascade + LT Prevalence
+RUN_DIR=outputs/cifar100_lt/vit_small_patch16_224_joint_logit_adjusted_seed42
+TINY_DIR=outputs/cifar100_lt/vit_tiny_patch16_224_static_logit_adjusted_seed42
 python scripts/cache_logits.py --run-dir "$RUN_DIR"
-
-# 4. Train Counterfactual Value-of-Compute (VoC) gates (<30s)
 python scripts/train_voc_gate.py --config configs/cifar100_lt.yaml --run-dir "$RUN_DIR"
-
-# 5. Evaluate MSP, Entropy, Temp-Scaled MSP, Marginal CRC, VoC Gate & Oracle -> Figures 1–3
-python scripts/evaluate_routing.py \
-  --config configs/cifar100_lt.yaml \
-  --run-dir "$RUN_DIR" \
-  --static-baseline outputs/cifar100_lt/vit_tiny_patch16_224_static_logit_adjusted_seed42/static_baseline.json
+python scripts/evaluate_routing.py --config configs/cifar100_lt.yaml --run-dir "$RUN_DIR" \
+  --static-baseline "$TINY_DIR/static_baseline.json" --cascade-dir "$TINY_DIR"
 ```

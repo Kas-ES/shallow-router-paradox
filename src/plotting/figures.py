@@ -1,4 +1,4 @@
-"""Generates Figures 1–3 (vector PDF + 300 DPI PNG) with colorblind-safe Okabe-Ito styling."""
+"""Publication-grade Matplotlib diagnostic figures with neutral scientific labels."""
 
 from __future__ import annotations
 
@@ -8,14 +8,18 @@ from typing import Any, Dict, List, Optional, Sequence
 import matplotlib.pyplot as plt
 import numpy as np
 
-# Okabe-Ito colorblind-safe palette
+# Colorblind-safe Okabe-Ito + distinguishable cascade / ablation styles
 METHOD_STYLES: Dict[str, Dict[str, Any]] = {
-    "msp": {"label": "MSP (Naive)", "color": "#0072B2", "ls": "-", "marker": "o"},
-    "entropy": {"label": "Entropy", "color": "#56B4E9", "ls": "--", "marker": "s"},
-    "temp_msp": {"label": "Temp-Scaled MSP", "color": "#E69F00", "ls": "-.", "marker": "^"},
-    "voc_unweighted": {"label": "VoC Gate (Unweighted)", "color": "#CC79A7", "ls": ":", "marker": "D"},
-    "voc_tail_weighted": {"label": "VoC Gate (Tail-Weighted)", "color": "#009E73", "ls": "-", "marker": "P"},
-    "oracle": {"label": "Oracle Counterfactual", "color": "#333333", "ls": "--", "marker": None},
+    "msp": {"label": "MSP (Naive)", "color": "#0072B2", "ls": "-"},
+    "entropy": {"label": "Entropy", "color": "#56B4E9", "ls": "--"},
+    "temp_msp": {"label": "Temp-Scaled MSP", "color": "#E69F00", "ls": "-."},
+    "voc_prob_only": {"label": "VoC Disagr. (Prob-Only)", "color": "#8C564B", "ls": ":"},
+    "voc_disagreement": {"label": "VoC Disagr. (Self-Sup)", "color": "#CC79A7", "ls": ":"},
+    "voc_disagreement_tailw": {"label": "VoC Disagr. (Tail-W, Self-Sup)", "color": "#009E73", "ls": "-"},
+    "voc_rescue_tailw": {"label": "VoC Rescue (Sup., Clean Cal)", "color": "#117733", "ls": "--"},
+    "cascade_temp_msp": {"label": "2-Stage Cascade (Temp-MSP)", "color": "#882255", "ls": "-."},
+    "cascade_voc": {"label": "2-Stage Cascade (VoC)", "color": "#AA4499", "ls": "-"},
+    "oracle": {"label": "Oracle Counterfactual", "color": "#333333", "ls": "--"},
 }
 
 
@@ -25,7 +29,7 @@ def _apply_pub_style() -> None:
             "font.size": 10,
             "axes.titlesize": 11,
             "axes.labelsize": 10,
-            "legend.fontsize": 8.5,
+            "legend.fontsize": 8.2,
             "xtick.labelsize": 9,
             "ytick.labelsize": 9,
             "axes.spines.top": False,
@@ -51,15 +55,19 @@ def plot_fig1_hidden_collapse_frontier(
     dataset_title: str = "CIFAR-100-LT (rho=100)",
     static_tiny_point: Optional[Dict[str, float]] = None,
 ) -> None:
-    """Figure 1: Left = Overall Acc vs Compute (looks flat); Right = Tail Recall & PTKR (cliffs!)."""
+    """Figure 1: Neutral 3-panel Compute Frontier — Overall Acc, Tail Recall, and PTKR."""
     _apply_pub_style()
-    fig, axes = plt.subplots(1, 3, figsize=(13.5, 3.9))
+    fig, axes = plt.subplots(1, 3, figsize=(14.0, 4.1))
 
     panels = [
-        ("overall_acc", "Overall Accuracy (%)", "(a) Overall Accuracy (Hides Failure)", 100.0),
-        ("tail_recall", "Tail / Rare Recall (%)", "(b) Tail Recall (Collapses Early)", 100.0),
-        ("ptkr", "Premature Tail-Kill Rate (%)", "(c) PTKR (Lower is Safer)", 100.0),
+        ("overall_acc", "Overall Accuracy (%)", "(a) Overall Accuracy vs. Compute", 100.0),
+        ("tail_recall", "Tail / Rare Recall (%)", "(b) Tail Recall vs. Compute", 100.0),
+        ("ptkr", "Premature Tail-Kill Rate (%)", "(c) PTKR vs. Compute (Lower Is Safer)", 100.0),
     ]
+
+    max_x = 1.03
+    if any(k.startswith("cascade_") for k in curves):
+        max_x = 1.30
 
     for ax, (key, ylabel, title, scale) in zip(axes, panels):
         for name, rows in curves.items():
@@ -73,13 +81,14 @@ def plot_fig1_hidden_collapse_frontier(
                 label=style["label"],
                 color=style["color"],
                 linestyle=style["ls"],
-                linewidth=2.0,
+                linewidth=1.9,
                 alpha=0.92,
             )
 
-        # Highlight Marginal CRC (alpha=0.02) operating point on Temp-Scaled MSP (or fallback to MSP)
-        crc_focus = "temp_msp_a0.02" if "temp_msp_a0.02" in crc_points else (
-            "msp_a0.02" if "msp_a0.02" in crc_points else None
+        crc_focus = (
+            "temp_msp_a0.02"
+            if "temp_msp_a0.02" in crc_points
+            else ("msp_a0.02" if "msp_a0.02" in crc_points else None)
         )
         if crc_focus is not None:
             pt = crc_points[crc_focus]
@@ -93,11 +102,11 @@ def plot_fig1_hidden_collapse_frontier(
                     zorder=6,
                     edgecolors="black",
                     linewidths=0.8,
-                    label="Marginal CRC (alpha=0.02)" if ax is axes[0] else None,
+                    label="Marginal CRC (Temp-MSP, alpha=0.02)" if ax is axes[0] else None,
                 )
                 ax.axvline(pt["avg_compute"], color="#D55E00", linestyle=":", alpha=0.50, linewidth=1.3)
 
-        # Optional static ViT-Tiny compute floor baseline (undefined for intra-model PTKR)
+        # Static ViT-Tiny compute floor baseline (undefined for intra-model PTKR)
         if static_tiny_point is not None and key != "ptkr":
             static_val = static_tiny_point.get(key)
             if static_val is not None and not np.isnan(static_val):
@@ -114,18 +123,18 @@ def plot_fig1_hidden_collapse_frontier(
         ax.set_xlabel("Mean Relative Compute (FLOP Fraction)")
         ax.set_ylabel(ylabel)
         ax.set_title(title)
-        ax.set_xlim(0.22, 1.03)
+        ax.set_xlim(0.18, max_x)
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(
         handles,
         labels,
         loc="upper center",
-        bbox_to_anchor=(0.5, 1.08),
+        bbox_to_anchor=(0.5, 1.12),
         ncol=min(len(labels), 4),
         frameon=False,
     )
-    fig.suptitle(f"The Shallow-Router Paradox — {dataset_title}", y=1.15, fontsize=12, fontweight="bold")
+    fig.suptitle(f"Adaptive Compute vs. Tail Safety — {dataset_title}", y=1.20, fontsize=12, fontweight="bold")
     fig.tight_layout()
     _save_both(fig, out_stem)
 
@@ -136,19 +145,18 @@ def plot_fig2_stratified_depth_and_confidence(
     subgroups: np.ndarray,
     exit_depths: Sequence[int],
     out_stem: Path,
-    router_label: str = "Temp-Scaled MSP (Marginal CRC alpha=0.02)",
+    router_label: str = "Temp-Scaled MSP (CRC alpha=0.02)",
 ) -> None:
-    """Figure 2: Shallow-exit confidence distribution & chosen exit depths by Head / Tail / Aleatoric."""
+    """Figure 2: Shallow-exit confidence distribution & chosen exit depths by subpopulation."""
     _apply_pub_style()
     fig, (ax_conf, ax_depth) = plt.subplots(1, 2, figsize=(10.5, 4.0))
 
     groups = [
         (0, "Head / Normal", "#0072B2"),
-        (2, "Tail / Rare Pathology", "#D55E00"),
-        (3, "Aleatoric Noise / Blur", "#009E73"),
+        (2, "Tail / Rare Class", "#D55E00"),
+        (3, "Unseen Aleatoric Probe", "#009E73"),
     ]
 
-    # Left: Shallow-layer MSP confidence histogram per subgroup
     bins = np.linspace(0.0, 1.0, 21)
     for sg_id, label, color in groups:
         mask = subgroups == sg_id
@@ -163,12 +171,11 @@ def plot_fig2_stratified_depth_and_confidence(
                 linewidth=1.2,
                 label=f"{label} (n={int(np.sum(mask))})",
             )
-    ax_conf.set_xlabel(f"Shallow Exit (Block {exit_depths[0]}) Max Softmax Confidence")
+    ax_conf.set_xlabel(f"Shallow Exit (Depth {exit_depths[0]}) Calibrated Max Softmax Confidence")
     ax_conf.set_ylabel("Density")
     ax_conf.set_title("(a) Shallow Confidence by Subpopulation")
     ax_conf.legend(frameon=False)
 
-    # Right: Exit-depth bar chart per subgroup under the calibrated router
     depths_arr = np.array(exit_depths)
     x_pos = np.arange(len(depths_arr))
     width = 0.25
@@ -196,19 +203,19 @@ def plot_fig3_four_outcome_audit(
     out_stem: Path,
     target_compute: float = 0.50,
 ) -> None:
-    """Figure 3: Stacked 4-outcome breakdown of escalated deep compute at matched compute budget."""
+    """Figure 3: Stacked 4-outcome breakdown of escalated compute at matched compute budget."""
     _apply_pub_style()
     methods = list(audits_by_method.keys())
     labels = [METHOD_STYLES.get(m, {"label": m})["label"] for m in methods]
 
     buckets = [
-        ("tail_recovered", "Tail Error Recovered (High Value)", "#009E73"),
+        ("tail_recovered", "Tail Error Recovered", "#009E73"),
         ("head_med_recovered", "Head/Med Error Recovered", "#56B4E9"),
-        ("aleatoric_both_wrong", "Aleatoric Waste (Both Wrong / Blur)", "#D55E00"),
+        ("aleatoric_both_wrong", "Unrecoverable / Aleatoric Waste", "#D55E00"),
         ("redundant_or_overthink", "Redundant / Overthinking", "#BBBBBB"),
     ]
 
-    fig, ax = plt.subplots(figsize=(9.0, max(3.2, 0.75 * len(methods) + 1.4)))
+    fig, ax = plt.subplots(figsize=(9.5, max(3.4, 0.68 * len(methods) + 1.5)))
     y_pos = np.arange(len(methods))
     left = np.zeros(len(methods))
 
@@ -233,7 +240,7 @@ def plot_fig3_four_outcome_audit(
     ax.set_yticklabels(labels)
     ax.set_xlim(0, 100)
     ax.set_xlabel("Share of Escalated Deep Compute (%)")
-    ax.set_title(f"Where Does Escalated Compute Actually Go? (Matched Budget ~ {target_compute:.2f} FLOPs)")
+    ax.set_title(f"Allocation of Escalated Compute (Matched Budget ~ {target_compute:.2f} FLOPs)")
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=False)
     fig.tight_layout()
     _save_both(fig, out_stem)

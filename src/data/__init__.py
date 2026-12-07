@@ -1,4 +1,12 @@
-"""Dataset builders for Track A (CIFAR-100-LT + C) and Track B (Kvasir-Capsule)."""
+"""Dataset builders for Track A (CIFAR-100-LT + Unseen Corruptions) and Track B (Kvasir-Capsule).
+
+All builders return `(loaders_dict, dataset_meta)` with 5 strictly disjoint splits:
+  - `train`:   model/exit training
+  - `val`:     checkpoint selection ONLY (never touches calibration or test)
+  - `cal_fit`: temperature scaling T_l and VoC gate training ONLY
+  - `cal_crc`: strictly untouched split-conformal calibration set (preserves exchangeability)
+  - `test`:    untouched final evaluation (with strictly unseen corruptions on Track A)
+"""
 
 from .cifar_lt import build_cifar100_lt_dataloaders
 from .kvasir_capsule import build_kvasir_capsule_dataloaders
@@ -17,7 +25,7 @@ SUBGROUP_NAMES = {
 
 
 def build_dataloaders(cfg: dict):
-    """Unified factory returning (train_loader, cal_loader, test_loader, dataset_meta)."""
+    """Unified factory returning (loaders_dict, dataset_meta)."""
     name = cfg["dataset"]["name"].lower()
     if name == "cifar100_lt":
         return build_cifar100_lt_dataloaders(cfg)
